@@ -1,0 +1,390 @@
+{
+  "name": "MSSQL 모니터링 자동화",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/10 * * * *"
+            }
+          ]
+        }
+      },
+      "id": "0eefba98-1914-4733-9f6a-1aaff8592dba",
+      "name": "⏰ 10분마다 체크",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -672,
+        -144
+      ],
+      "alwaysOutputData": false,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "883be4f8-a330-45e1-bcf9-532f2d4a0a80",
+      "name": "📅 매일 오전 9시",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -672,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "6e6a3544-7cbe-4dbc-8f4a-0dd34d69bcd6",
+      "name": "📆 매주 월요일 9시",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -672,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC sp_GetLatestMetrics;"
+      },
+      "id": "2f08fcd7-95a4-4e34-91c2-d541c2cbbfdb",
+      "name": "📊 최신 메트릭 조회",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1,
+      "position": [
+        -512,
+        -144
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "microsoftSql": {
+          "id": "f6K2rYHKt3ugV8mp",
+          "name": "Microsoft SQL account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC sp_GetServiceAlerts;"
+      },
+      "id": "fcaf8ef7-830c-45c3-94cb-6f15edf5a10d",
+      "name": "🔧 서비스 상태 변경 감지",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1,
+      "position": [
+        -368,
+        -144
+      ],
+      "alwaysOutputData": true,
+      "credentials": {
+        "microsoftSql": {
+          "id": "f6K2rYHKt3ugV8mp",
+          "name": "Microsoft SQL account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const m = $('📊 최신 메트릭 조회').first().json;\nconst services = $input.all().map(i => i.json).filter(i => i.ServiceName);\n\nif (!m || !m.CollectedAt) {\n  return [{ json: { should_alert: false, reason: 'no_data' } }];\n}\n\n// 임계치 판단\nconst alerts = [];\nconst recoveries = [];\n\nif (m.CpuAlert === 'CRITICAL')  alerts.push({ type: 'CPU',   level: '🔴 CRITICAL', value: `${m.CpuUsagePct}%`,  threshold: '90%' });\nelse if (m.CpuAlert === 'WARNING') alerts.push({ type: 'CPU', level: '🟡 WARNING',  value: `${m.CpuUsagePct}%`,  threshold: '75%' });\n\nif (m.MemAlert === 'CRITICAL')  alerts.push({ type: '메모리', level: '🔴 CRITICAL', value: `${m.MemUsagePct}%`,  threshold: '90%' });\nelse if (m.MemAlert === 'WARNING') alerts.push({ type: '메모리', level: '🟡 WARNING', value: `${m.MemUsagePct}%`, threshold: '50%' });\n\nif (m.DiskAlert === 'CRITICAL') alerts.push({ type: '디스크', level: '🔴 CRITICAL', value: `${m.DiskUsagePct}%`, threshold: '90%' });\nelse if (m.DiskAlert === 'WARNING') alerts.push({ type: '디스크', level: '🟡 WARNING', value: `${m.DiskUsagePct}%`, threshold: '80%' });\n\nif (m.MssqlAlert === 'CRITICAL') alerts.push({ type: 'MSSQL', level: '🔴 CRITICAL', value: m.MssqlStatus, threshold: 'ONLINE' });\n\n// 서비스 상태 변경\nfor (const svc of services) {\n  if (svc.IsChanged) {\n    if (svc.Status === 'Stopped') {\n      alerts.push({ type: `서비스: ${svc.DisplayName}`, level: '🔴 CRITICAL', value: 'Stopped', threshold: 'Running' });\n    } else if (svc.Status === 'Running' && svc.PrevStatus === 'Stopped') {\n      recoveries.push({ type: `서비스: ${svc.DisplayName}`, value: 'Running 복구됨' });\n    }\n  }\n}\n\nconst overall = m.OverallStatus;\nconst shouldAlert = alerts.length > 0 || recoveries.length > 0;\n\n// should_alert 없으면 빈 배열로 멈춤\nif (!shouldAlert) return [];\n\nreturn [{ json: {\n  overall,\n  alerts,\n  recoveries,\n  metrics: {\n    cpu:   m.CpuUsagePct,\n    mem:   m.MemUsagePct,\n    disk:  m.DiskUsagePct,\n    mssql: m.MssqlStatus,\n    conns: m.MssqlConnCount,\n    time:  m.CollectedAt,\n    server: m.ServerName\n  }\n}}];"
+      },
+      "id": "9feb3a83-ba04-4450-b936-de7a99e4627d",
+      "name": "🧠 임계치 판단",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -224,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $json;\nconst overall = d.alerts.length > 0\n  ? (d.alerts.some(a => a.level.includes('CRITICAL')) ? 'CRITICAL' : 'WARNING')\n  : 'OK';\nconst m = d.metrics;\nconst now = new Date().toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });\n\n// 상태 이모지\nconst statusEmoji = overall === 'CRITICAL' ? '🔴' : overall === 'WARNING' ? '🟡' : '🟢';\n\n// 알림 목록\nlet alertText = '';\nfor (const a of d.alerts) {\n  alertText += `${a.level} *${a.type}*: ${a.value} (임계치: ${a.threshold})\\n`;\n}\n\n// 복구 목록\nlet recovText = '';\nfor (const r of d.recoveries) {\n  recovText += `✅ *${r.type}*: ${r.value}\\n`;\n}\n\nconst blocks = [\n  {\n    type: 'header',\n    text: { type: 'plain_text', text: `${statusEmoji} 서버 모니터링 알림 — ${overall}` }\n  },\n  {\n    type: 'section',\n    fields: [\n      { type: 'mrkdwn', text: `*🖥️ 서버*\\n${m.server}` },\n      { type: 'mrkdwn', text: `*📅 감지 시간*\\n${now}` }\n    ]\n  },\n  { type: 'divider' }\n];\n\nif (alertText) {\n  blocks.push({ type: 'section', text: { type: 'mrkdwn', text: `*⚠️ 이상 감지*\\n${alertText}` } });\n}\n\nif (recovText) {\n  blocks.push({ type: 'section', text: { type: 'mrkdwn', text: `*✅ 복구 감지*\\n${recovText}` } });\n}\n\nblocks.push({\n  type: 'section',\n  fields: [\n    { type: 'mrkdwn', text: `*CPU*\\n${m.cpu}%` },\n    { type: 'mrkdwn', text: `*메모리*\\n${m.mem}%` },\n    { type: 'mrkdwn', text: `*디스크*\\n${m.disk}%` },\n    { type: 'mrkdwn', text: `*MSSQL*\\n${m.mssql} (${m.conns}세션)` }\n  ]\n});\n\nblocks.push({\n  type: 'context',\n  elements: [{ type: 'mrkdwn', text: '🤖 n8n 자동 모니터링 | 10분 주기' }]\n});\n\nreturn [{ json: { blocks, text: `${statusEmoji} 서버 알림: ${overall} — ${m.server}` } }];"
+      },
+      "id": "5b6fee44-cb9d-4891-b3ed-39b14115a312",
+      "name": "💬 알림 메시지 구성",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#server-monitoring",
+          "mode": "name"
+        },
+        "messageType": "block",
+        "blocksUi": "={{ JSON.stringify($json.blocks) }}",
+        "text": "={{ $json.text }}",
+        "otherOptions": {}
+      },
+      "id": "fe0233f9-5a3f-45d9-ad2c-8d83b0f299fd",
+      "name": "📣 Slack 즉시 알림",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        192,
+        -144
+      ],
+      "webhookId": "f5d33247-898e-4ddf-be5e-d4453bd894c2",
+      "credentials": {
+        "slackApi": {
+          "id": "XBOA8dlZJoGiv4TK",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC sp_GetDailyReport;"
+      },
+      "id": "d4a36300-e511-494a-9bb9-4087bd10ac05",
+      "name": "📋 일간 데이터 조회",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1,
+      "position": [
+        -464,
+        80
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "f6K2rYHKt3ugV8mp",
+          "name": "Microsoft SQL account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $json;\nconst now = new Date().toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });\n\nconst grade = d.critical_count > 0 ? '🔴 주의 필요' : d.warning_count > 0 ? '🟡 양호' : '🟢 정상';\n\nconst blocks = [\n  { type: 'header', text: { type: 'plain_text', text: `📊 일간 서버 리포트 — ${d.report_date}` } },\n  { type: 'section', text: { type: 'mrkdwn', text: `*전체 상태:* ${grade} | *점검 횟수:* ${d.total_checks}회` } },\n  { type: 'divider' },\n  {\n    type: 'section',\n    fields: [\n      { type: 'mrkdwn', text: `*CPU*\\n평균 ${d.avg_cpu}% / 최대 ${d.max_cpu}%` },\n      { type: 'mrkdwn', text: `*메모리*\\n평균 ${d.avg_mem}% / 최대 ${d.max_mem}%` },\n      { type: 'mrkdwn', text: `*디스크*\\n평균 ${d.avg_disk}% / 최대 ${d.max_disk}%` },\n      { type: 'mrkdwn', text: `*이상 감지*\\n🔴 ${d.critical_count}건 / 🟡 ${d.warning_count}건` }\n    ]\n  },\n  { type: 'context', elements: [{ type: 'mrkdwn', text: `🤖 n8n 자동 리포트 | 생성: ${now}` }] }\n];\n\nreturn [{ json: { blocks, text: `📊 일간 리포트: ${d.report_date} — ${grade}` } }];"
+      },
+      "id": "f07c8090-cd18-4934-99c3-e5226ec7b7cb",
+      "name": "💬 일간 리포트 구성",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -224,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "EXEC sp_GetWeeklyReport;"
+      },
+      "id": "00a7b5c8-5410-4e02-9469-c6f1904a5e4d",
+      "name": "📋 주간 데이터 조회",
+      "type": "n8n-nodes-base.microsoftSql",
+      "typeVersion": 1,
+      "position": [
+        -464,
+        288
+      ],
+      "credentials": {
+        "microsoftSql": {
+          "id": "f6K2rYHKt3ugV8mp",
+          "name": "Microsoft SQL account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json);\nconst now = new Date().toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });\n\nconst totalAlerts = rows.reduce((s, r) => s + (r.alert_count || 0), 0);\nconst avgCpu  = (rows.reduce((s, r) => s + r.avg_cpu,  0) / rows.length).toFixed(1);\nconst avgMem  = (rows.reduce((s, r) => s + r.avg_mem,  0) / rows.length).toFixed(1);\nconst maxDisk = Math.max(...rows.map(r => r.max_disk)).toFixed(1);\n\n// 일별 요약 텍스트\nlet dayText = '';\nfor (const r of rows) {\n  const emoji = r.alert_count > 0 ? '⚠️' : '✅';\n  dayText += `${emoji} ${r.check_date}: CPU ${r.avg_cpu}% / MEM ${r.avg_mem}% / 이상 ${r.alert_count}건\\n`;\n}\n\nconst blocks = [\n  { type: 'header', text: { type: 'plain_text', text: '📆 주간 서버 리포트' } },\n  {\n    type: 'section',\n    fields: [\n      { type: 'mrkdwn', text: `*주간 평균 CPU*\\n${avgCpu}%` },\n      { type: 'mrkdwn', text: `*주간 평균 메모리*\\n${avgMem}%` },\n      { type: 'mrkdwn', text: `*디스크 최대 사용*\\n${maxDisk}%` },\n      { type: 'mrkdwn', text: `*총 이상 감지*\\n${totalAlerts}건` }\n    ]\n  },\n  { type: 'divider' },\n  { type: 'section', text: { type: 'mrkdwn', text: `*📅 일별 현황*\\n${dayText}` } },\n  { type: 'context', elements: [{ type: 'mrkdwn', text: `🤖 n8n 자동 주간 리포트 | 생성: ${now}` }] }\n];\n\nreturn [{ json: { blocks, text: `📆 주간 서버 리포트 | 이상 ${totalAlerts}건` } }];"
+      },
+      "id": "8bc5791c-74c7-4c1a-a102-f9f80ee73498",
+      "name": "💬 주간 리포트 구성",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -224,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#server-monitoring",
+          "mode": "name"
+        },
+        "messageType": "block",
+        "blocksUi": "={{ JSON.stringify($json.blocks) }}",
+        "text": "={{ $json.text }}",
+        "otherOptions": {}
+      },
+      "id": "9400a9f4-35fd-4b39-a8d8-6ee95b71abcd",
+      "name": "📣 Slack 주간 리포트",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        288
+      ],
+      "webhookId": "623e44cf-536f-4d40-8e18-3832630bedcf",
+      "credentials": {
+        "slackApi": {
+          "id": "XBOA8dlZJoGiv4TK",
+          "name": "Slack account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "⏰ 10분마다 체크": {
+      "main": [
+        [
+          {
+            "node": "📊 최신 메트릭 조회",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "📊 최신 메트릭 조회": {
+      "main": [
+        [
+          {
+            "node": "🔧 서비스 상태 변경 감지",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔧 서비스 상태 변경 감지": {
+      "main": [
+        [
+          {
+            "node": "🧠 임계치 판단",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧠 임계치 판단": {
+      "main": [
+        [
+          {
+            "node": "💬 알림 메시지 구성",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "💬 알림 메시지 구성": {
+      "main": [
+        [
+          {
+            "node": "📣 Slack 즉시 알림",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📅 매일 오전 9시": {
+      "main": [
+        [
+          {
+            "node": "📋 일간 데이터 조회",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📋 일간 데이터 조회": {
+      "main": [
+        [
+          {
+            "node": "💬 일간 리포트 구성",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "💬 일간 리포트 구성": {
+      "main": [
+        []
+      ]
+    },
+    "📆 매주 월요일 9시": {
+      "main": [
+        [
+          {
+            "node": "📋 주간 데이터 조회",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📋 주간 데이터 조회": {
+      "main": [
+        [
+          {
+            "node": "💬 주간 리포트 구성",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "💬 주간 리포트 구성": {
+      "main": [
+        [
+          {
+            "node": "📣 Slack 주간 리포트",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "b3df629a-71bf-4c9f-b8c9-ea02c77f0a8c",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "644bf57bacc18fbfa1ce37b4683a6d5346578bc83a32a4f63aa0b6ebfe762edc"
+  },
+  "id": "pc1FIFxJDDgTIgILHarns",
+  "tags": []
+}
